@@ -1,6 +1,5 @@
 from pypdf import PdfReader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from sentence_transformers import SentenceTransformer
 
 from pinecone import Pinecone, ServerlessSpec
 
@@ -14,8 +13,6 @@ from backend.config import (
 # EMBEDDING MODEL
 # =========================================================
 
-# Load the model only when it is actually needed.
-# This prevents Render from running out of memory during startup.
 embedding_model = None
 
 
@@ -25,8 +22,14 @@ def get_embedding_model():
 
     if embedding_model is None:
 
+        # Import only when actually needed.
+        # This prevents PyTorch/SentenceTransformer
+        # from loading during FastAPI startup.
+        from sentence_transformers import SentenceTransformer
+
         embedding_model = SentenceTransformer(
-            "all-MiniLM-L6-v2"
+            "all-MiniLM-L6-v2",
+            device="cpu"
         )
 
     return embedding_model
@@ -137,7 +140,7 @@ def process_document(
         )
 
     # -----------------------------------------------------
-    # Load embedding model only when needed
+    # Load embedding model only when required
     # -----------------------------------------------------
 
     model = get_embedding_model()
@@ -147,7 +150,11 @@ def process_document(
     # -----------------------------------------------------
 
     embeddings = model.encode(
-        chunks
+        chunks,
+        batch_size=16,
+        show_progress_bar=False,
+        convert_to_numpy=True,
+        normalize_embeddings=True
     ).tolist()
 
     # -----------------------------------------------------
@@ -169,9 +176,7 @@ def process_document(
         vectors.append(
             {
                 "id": f"{filename}-{i}",
-
                 "values": embedding,
-
                 "metadata": {
                     "filename": filename,
                     "text": chunk
@@ -180,7 +185,7 @@ def process_document(
         )
 
     # -----------------------------------------------------
-    # Upload vectors to chat namespace
+    # Upload vectors
     # -----------------------------------------------------
 
     index.upsert(
@@ -206,10 +211,21 @@ def search_documents(
 ):
 
     # -----------------------------------------------------
-    # Load embedding model only when needed
+    # Load embedding model only when required
     # -----------------------------------------------------
 
     model = get_embedding_model()
+
+    # -----------------------------------------------------
+    # Create query embedding
+    # -----------------------------------------------------
+
+    query_embedding = model.encode(
+        query,
+        show_progress_bar=False,
+        convert_to_numpy=True,
+        normalize_embeddings=True
+    ).tolist()
 
     # -----------------------------------------------------
     # Connect to Pinecone
@@ -218,15 +234,7 @@ def search_documents(
     index = get_pinecone_index()
 
     # -----------------------------------------------------
-    # Convert question to embedding
-    # -----------------------------------------------------
-
-    query_embedding = model.encode(
-        query
-    ).tolist()
-
-    # -----------------------------------------------------
-    # Search ONLY inside current chat
+    # Search current chat namespace
     # -----------------------------------------------------
 
     results = index.query(
