@@ -14,9 +14,22 @@ from backend.config import (
 # EMBEDDING MODEL
 # =========================================================
 
-embedding_model = SentenceTransformer(
-    "all-MiniLM-L6-v2"
-)
+# Load the model only when it is actually needed.
+# This prevents Render from running out of memory during startup.
+embedding_model = None
+
+
+def get_embedding_model():
+
+    global embedding_model
+
+    if embedding_model is None:
+
+        embedding_model = SentenceTransformer(
+            "all-MiniLM-L6-v2"
+        )
+
+    return embedding_model
 
 
 # =========================================================
@@ -124,10 +137,16 @@ def process_document(
         )
 
     # -----------------------------------------------------
+    # Load embedding model only when needed
+    # -----------------------------------------------------
+
+    model = get_embedding_model()
+
+    # -----------------------------------------------------
     # Generate embeddings
     # -----------------------------------------------------
 
-    embeddings = embedding_model.encode(
+    embeddings = model.encode(
         chunks
     ).tolist()
 
@@ -186,13 +205,23 @@ def search_documents(
     top_k: int = 8
 ):
 
+    # -----------------------------------------------------
+    # Load embedding model only when needed
+    # -----------------------------------------------------
+
+    model = get_embedding_model()
+
+    # -----------------------------------------------------
+    # Connect to Pinecone
+    # -----------------------------------------------------
+
     index = get_pinecone_index()
 
     # -----------------------------------------------------
     # Convert question to embedding
     # -----------------------------------------------------
 
-    query_embedding = embedding_model.encode(
+    query_embedding = model.encode(
         query
     ).tolist()
 
